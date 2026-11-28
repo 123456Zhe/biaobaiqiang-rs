@@ -73,7 +73,7 @@ async fn async_main(cfg: Config) {
     let addr = format!("0.0.0.0:{}", cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind 3000");
     eprintln!("白墙 Rust 版启动：http://{}", addr);
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server");

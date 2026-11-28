@@ -7,8 +7,10 @@ use crate::notifications::{self, NewNotification};
 use crate::post_dto::{self, PostRow};
 use crate::ratelimit::get_client_ip;
 use crate::wechat;
-use axum::extract::{multipart::Multipart, Path, Query, State};
+use axum::extract::{multipart::Multipart, ConnectInfo, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use std::net::SocketAddr;
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{delete, get, post};
 use axum::Router;
@@ -2165,6 +2167,20 @@ async fn post_page(Path(id): Path<String>) -> Response {
 }
 
 // ============ 路由表 ============
+/// 直连（无反代在前）时，把对端 IP 填进 x-real-ip，限流才能按真实 IP 分桶；
+/// 已有代理注入的头时不覆盖（与原版信任可信代理的语义一致）。
+/// 修复：原实现只认代理头，裸跑时所有访客共用 "unknown" 一个限流桶（3 次/10 分钟全局）。
+async fn fill_real_ip(mut req: axum::extract::Request, next: Next) -> Response {
+    if req.headers().get("x-real-ip").is_none() {
+        if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
+            if let Ok(v) = addr.ip().to_string().parse::<HeaderValue>() {
+                req.headers_mut().insert("x-real-ip", v);
+            }
+        }
+    }
+    next.run(req).await
+}
+
 pub fn build_router(state: crate::AppState) -> Router {
     use axum::routing::options;
     Router::new()
@@ -2217,6 +2233,7 @@ pub fn build_router(state: crate::AppState) -> Router {
         .route("/app.js", get(|| async { serve_static("app.js").await }))
         .route("/admin.js", get(|| async { serve_static("admin.js").await }))
         .fallback(get(fallback_get))
+        .layer(middleware::from_fn(fill_real_ip))
         .with_state(state)
 }
 
