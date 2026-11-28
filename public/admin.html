@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>管理后台 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
+      <h1 class="font-serif" style="font-size:30px;margin:0">管理后台</h1>
+      <button class="btn-mini" id="logout">退出登录</button>
+    </div>
+
+    <div class="admin-tabs">
+      <button class="filter-chip active" data-tab="posts">投稿审核</button>
+      <button class="filter-chip" data-tab="comments">评论审核</button>
+      <button class="filter-chip" data-tab="words">敏感词</button>
+      <button class="filter-chip" data-tab="announcements">公告</button>
+      <button class="filter-chip" data-tab="stats">统计</button>
+    </div>
+
+    <!-- 投稿审核 -->
+    <section id="tab-posts">
+      <div class="filter-row">
+        <button class="filter-chip active" data-status="pending">待审核</button>
+        <button class="filter-chip" data-status="approved">已通过</button>
+        <button class="filter-chip" data-status="rejected">已拒绝</button>
+        <button class="filter-chip" data-status="">全部状态</button>
+        <input class="search-input" id="post-q" placeholder="搜索内容/作者…" />
+        <button class="btn-mini" id="post-batch-approve" style="margin-left:8px">批量通过</button>
+        <button class="btn-mini" id="post-batch-reject">批量拒绝</button>
+        <button class="btn-danger" id="post-batch-delete">批量删除</button>
+      </div>
+      <div class="admin-section"><div id="post-list"></div></div>
+    </section>
+
+    <!-- 评论审核 -->
+    <section id="tab-comments" style="display:none">
+      <div class="filter-row">
+        <button class="filter-chip active" data-status="pending">待审核</button>
+        <button class="filter-chip" data-status="approved">已通过</button>
+        <button class="filter-chip" data-status="rejected">已拒绝</button>
+        <input class="search-input" id="comment-q" placeholder="搜索评论…" />
+      </div>
+      <div class="admin-section"><div id="comment-list"></div></div>
+    </section>
+
+    <!-- 敏感词 -->
+    <section id="tab-words" style="display:none">
+      <div class="admin-section">
+        <h3>敏感词库（改动即时生效）</h3>
+        <div class="field" style="display:flex;gap:10px">
+          <input type="text" id="word-input" placeholder="新增敏感词" style="flex:1;padding:10px 14px;border:1px solid var(--color-line);border-radius:10px" />
+          <button class="btn-primary" id="word-add">添加</button>
+        </div>
+        <div id="word-list"></div>
+      </div>
+    </section>
+
+    <!-- 公告 -->
+    <section id="tab-announcements" style="display:none">
+      <div class="admin-section">
+        <h3>公告（墙上顶部展示，≤200 字）</h3>
+        <div class="field" style="display:flex;gap:10px">
+          <input type="text" id="ann-input" maxlength="200" placeholder="公告内容" style="flex:1;padding:10px 14px;border:1px solid var(--color-line);border-radius:10px" />
+          <button class="btn-primary" id="ann-add">发布</button>
+        </div>
+        <div id="ann-list"></div>
+      </div>
+    </section>
+
+    <!-- 统计 -->
+    <section id="tab-stats" style="display:none">
+      <div class="admin-section">
+        <h3>总览</h3>
+        <div class="stat-grid" id="stat-totals"></div>
+      </div>
+      <div class="admin-section">
+        <h3>近 14 天投稿</h3>
+        <div id="stat-daily" style="display:flex;align-items:flex-end;gap:4px;height:140px"></div>
+      </div>
+      <div class="admin-section">
+        <h3>来源 / 标签</h3>
+        <div id="stat-dist" style="font-size:13px"></div>
+      </div>
+      <div class="admin-section">
+        <h3>最近操作日志</h3>
+        <div id="stat-logs" style="font-size:13px"></div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("");
+
+    // ===== 鉴权守卫 =====
+    fetch("/api/admin/auth")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.admin) location.href = "/admin/login";
+        else boot();
+      });
+
+    document.getElementById("logout").addEventListener("click", async () => {
+      await fetch("/api/admin/auth", { method: "DELETE" });
+      location.href = "/admin/login";
+    });
+
+    const $ = (id) => document.getElementById(id);
+
+    // ===== Tabs =====
+    document.querySelectorAll("[data-tab]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll("[data-tab]").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        ["posts", "comments", "words", "announcements", "stats"].forEach((t) => {
+          $("tab-" + t).style.display = t === chip.dataset.tab ? "" : "none";
+        });
+        if (chip.dataset.tab === "stats") loadStats();
+        if (chip.dataset.tab === "words") loadWords();
+        if (chip.dataset.tab === "announcements") loadAnnouncements();
+      });
+    });
+
+    // ===== 投稿审核 =====
+    let postStatus = "pending";
+    const checkedPosts = new Set();
+
+    function bindStatusChips(scope, cb) {
+      document.querySelectorAll(`${scope} [data-status]`).forEach((chip) => {
+        chip.addEventListener("click", () => {
+          document.querySelectorAll(`${scope} [data-status]`).forEach((c) => c.classList.remove("active"));
+          chip.classList.add("active");
+          cb(chip.dataset.status);
+        });
+      });
+    }
+    bindStatusChips("#tab-posts", (s) => { postStatus = s; loadPosts(); });
+
+    let postQTimer;
+    $("post-q").addEventListener("input", () => {
+      clearTimeout(postQTimer);
+      postQTimer = setTimeout(loadPosts, 300);
+    });
+
+    async function loadPosts() {
+      const params = new URLSearchParams();
+      if (postStatus) params.set("status", postStatus);
+      const q = $("post-q").value.trim();
+      if (q) params.set("q", q);
+      const res = await fetch(`/api/admin/posts?${params}`);
+      if (res.status === 401) return (location.href = "/admin/login");
+      const data = await res.json();
+      checkedPosts.clear();
+      const list = $("post-list");
+      if (!data.items.length) {
+        list.innerHTML = '<div class="empty-tip" style="padding:24px 0">这里空空如也。</div>';
+        return;
+      }
+      list.innerHTML = data.items.map((p) => `
+        <div class="admin-row">
+          <input type="checkbox" class="post-check" data-id="${p.id}" style="margin-top:4px" />
+          <div class="grow">
+            <div class="content">${esc(p.content)}</div>
+            <div class="meta">
+              <span class="status-chip status-${p.status}">${p.status}</span>
+              ${p.tag ? `<span>#${esc(p.tag)}</span>` : ""}
+              <span>${esc(p.source)}</span>
+              ${p.author ? `<span>From ${esc(p.author)}</span>` : ""}
+              ${p.target ? `<span>To ${esc(p.target)}</span>` : ""}
+              ${p.pinned ? '<span style="color:var(--color-vermilion)">📌 置顶</span>' : ""}
+              ${p.aiVerdict ? `<span>AI: ${esc(p.aiVerdict)}${p.aiReason && p.aiVerdict !== "approved" ? "（" + esc(p.aiReason) + "）" : ""}</span>` : ""}
+              <span>${timeAgo(p.createdAt)}</span>
+            </div>
+          </div>
+          <div class="ops">
+            ${p.status !== "approved" ? `<button class="btn-mini" data-act="approve" data-id="${p.id}">通过</button>` : ""}
+            ${p.status !== "rejected" ? `<button class="btn-mini" data-act="reject" data-id="${p.id}">拒绝</button>` : ""}
+            ${p.pinned ? `<button class="btn-mini" data-act="unpin" data-id="${p.id}">取消置顶</button>` : `<button class="btn-mini" data-act="pin" data-id="${p.id}">置顶</button>`}
+            <button class="btn-danger" data-act="delete" data-id="${p.id}">删除</button>
+          </div>
+        </div>`).join("");
+      list.querySelectorAll(".post-check").forEach((c) =>
+        c.addEventListener("change", () => {
+          if (c.checked) checkedPosts.add(Number(c.dataset.id));
+          else checkedPosts.delete(Number(c.dataset.id));
+        })
+      );
+      list.querySelectorAll("[data-act]").forEach((b) =>
+        b.addEventListener("click", () => postAction(Number(b.dataset.id), b.dataset.act))
+      );
+    }
+
+    async function postAction(id, action) {
+      if (action === "delete" && !confirm("确定删除这条投稿？")) return;
+      const res = await fetch(`/api/admin/posts/${id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (res.status === 401) return (location.href = "/admin/login");
+      loadPosts();
+    }
+
+    function bindBatch(btnId, action) {
+      $(btnId).addEventListener("click", async () => {
+        if (!checkedPosts.size) return alert("先勾选要操作的投稿");
+        if (action === "delete" && !confirm(`确定批量删除 ${checkedPosts.size} 条？`)) return;
+        await fetch("/api/admin/posts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ids: [...checkedPosts], action }),
+        });
+        loadPosts();
+      });
+    }
+    bindBatch("post-batch-approve", "approve");
+    bindBatch("post-batch-reject", "reject");
+    bindBatch("post-batch-delete", "delete");
+
+    // ===== 评论审核 =====
+    let commentStatus = "pending";
+    bindStatusChips("#tab-comments", (s) => { commentStatus = s; loadComments(); });
+    let commentQTimer;
+    $("comment-q").addEventListener("input", () => {
+      clearTimeout(commentQTimer);
+      commentQTimer = setTimeout(loadComments, 300);
+    });
+
+    async function loadComments() {
+      const params = new URLSearchParams();
+      if (commentStatus) params.set("status", commentStatus);
+      const q = $("comment-q").value.trim();
+      if (q) params.set("q", q);
+      const res = await fetch(`/api/admin/comments?${params}`);
+      if (res.status === 401) return (location.href = "/admin/login");
+      const data = await res.json();
+      const list = $("comment-list");
+      if (!data.items.length) {
+        list.innerHTML = '<div class="empty-tip" style="padding:24px 0">这里空空如也。</div>';
+        return;
+      }
+      list.innerHTML = data.items.map((c) => `
+        <div class="admin-row">
+          <div class="grow">
+            <div class="content">${esc(c.content)}</div>
+            <div class="meta">
+              <span class="status-chip status-${c.status}">${c.status}</span>
+              <span>${esc(c.name || "匿名")}</span>
+              <span>帖子 #${c.postId}</span>
+              <span>${timeAgo(c.createdAt)}</span>
+            </div>
+          </div>
+          <div class="ops">
+            ${c.status !== "approved" ? `<button class="btn-mini" data-act="approve" data-id="${c.id}">通过</button>` : ""}
+            ${c.status !== "rejected" ? `<button class="btn-mini" data-act="reject" data-id="${c.id}">拒绝</button>` : ""}
+            <button class="btn-danger" data-act="delete" data-id="${c.id}">删除</button>
+          </div>
+        </div>`).join("");
+      list.querySelectorAll("[data-act]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          if (b.dataset.act === "delete" && !confirm("确定删除这条评论？")) return;
+          await fetch(`/api/admin/comments/${b.dataset.id}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: b.dataset.act }),
+          });
+          loadComments();
+        })
+      );
+    }
+
+    // ===== 敏感词 =====
+    async function loadWords() {
+      const res = await fetch("/api/admin/words");
+      if (res.status === 401) return (location.href = "/admin/login");
+      const data = await res.json();
+      $("word-list").innerHTML = (data.items || [])
+        .map((w) => `<span class="word-tag">${esc(w)}<button data-w="${esc(w)}">✕</button></span>`)
+        .join("") || '<span style="color:var(--color-ink-muted);font-size:13px">词库为空</span>';
+      $("word-list").querySelectorAll("[data-w]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          await fetch(`/api/admin/words?word=${encodeURIComponent(b.dataset.w)}`, { method: "DELETE" });
+          loadWords();
+        })
+      );
+    }
+    $("word-add").addEventListener("click", async () => {
+      const w = $("word-input").value.trim();
+      if (!w) return;
+      await fetch("/api/admin/words", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ word: w }),
+      });
+      $("word-input").value = "";
+      loadWords();
+    });
+
+    // ===== 公告 =====
+    async function loadAnnouncements() {
+      const res = await fetch("/api/admin/announcements");
+      if (res.status === 401) return (location.href = "/admin/login");
+      const data = await res.json();
+      $("ann-list").innerHTML = (data.items || []).map((a) => `
+        <div class="admin-row">
+          <div class="grow">
+            <div class="content">${esc(a.content)}</div>
+            <div class="meta">
+              <span class="status-chip ${a.active ? "status-approved" : "status-rejected"}">${a.active ? "展示中" : "已停用"}</span>
+              <span>${timeAgo(a.createdAt)}</span>
+            </div>
+          </div>
+          <div class="ops">
+            <button class="btn-mini" data-act="toggle" data-id="${a.id}">${a.active ? "停用" : "启用"}</button>
+            <button class="btn-danger" data-act="delete" data-id="${a.id}">删除</button>
+          </div>
+        </div>`).join("") || '<div class="empty-tip" style="padding:20px 0">还没有公告</div>';
+      $("ann-list").querySelectorAll("[data-act]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          if (b.dataset.act === "delete" && !confirm("确定删除这条公告？")) return;
+          await fetch(`/api/admin/announcements/${b.dataset.id}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: b.dataset.act }),
+          });
+          loadAnnouncements();
+        })
+      );
+    }
+    $("ann-add").addEventListener("click", async () => {
+      const content = $("ann-input").value.trim();
+      if (!content) return;
+      const res = await fetch("/api/admin/announcements", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return alert(data.error || "发布失败");
+      $("ann-input").value = "";
+      loadAnnouncements();
+    });
+
+    // ===== 统计 =====
+    async function loadStats() {
+      const res = await fetch("/api/admin/stats");
+      if (res.status === 401) return (location.href = "/admin/login");
+      const d = await res.json();
+      const t = d.totals || {};
+      const items = [
+        ["总投稿", t.posts], ["待审核", t.pending], ["已通过", t.approved], ["已拒绝", t.rejected],
+        ["总评论", t.comments], ["待审评论", t.pendingComments], ["总点赞", t.likes],
+        ["今日投稿", t.today], ["近 7 天", t.week],
+      ];
+      $("stat-totals").innerHTML = items.map(([lbl, num]) => `
+        <div class="stat-card"><div class="num">${num ?? 0}</div><div class="lbl">${lbl}</div></div>`).join("");
+      const max = Math.max(...(d.daily || []).map((x) => x.count), 1);
+      $("stat-daily").innerHTML = (d.daily || []).map((x) => `
+        <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end" title="${x.date}: ${x.count}">
+          <span style="font-size:10px;color:var(--color-ink-muted)">${x.count || ""}</span>
+          <div style="width:100%;max-width:28px;background:var(--color-vermilion);opacity:.75;border-radius:4px 4px 0 0;height:${Math.round((x.count / max) * 100)}%;min-height:2px"></div>
+          <span style="font-size:9px;color:var(--color-ink-muted);writing-mode:vertical-rl">${x.date.slice(5)}</span>
+        </div>`).join("");
+      $("stat-dist").innerHTML = `
+        <div style="margin-bottom:8px"><b>来源：</b>${(d.sources || []).map((s) => `${esc(s.name)} × ${s.count}`).join("　") || "—"}</div>
+        <div><b>标签：</b>${(d.tags || []).map((s) => `${esc(s.name)} × ${s.count}`).join("　") || "—"}</div>`;
+      $("stat-logs").innerHTML = (d.logs || []).map((l) => `
+        <div class="admin-row"><div class="grow">
+          <span class="status-chip status-pending">${esc(l.action)}</span>
+          ${l.postId ? `<span style="margin-left:8px">帖子 #${l.postId}</span>` : ""}
+          ${l.detail ? `<span style="margin-left:8px;color:var(--color-ink-muted)">${esc(l.detail)}</span>` : ""}
+          <span style="margin-left:8px;color:var(--color-ink-muted)">${timeAgo(l.createdAt)}</span>
+        </div></div>`).join("") || "暂无日志";
+    }
+
+    function boot() {
+      loadPosts();
+      loadComments();
+    }
+  </script>
+</body>
+</html>

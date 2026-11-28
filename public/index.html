@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>白墙 · 校园表白墙</title>
+  <meta name="description" content="把想说的话，轻轻贴上墙。" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <section style="max-width:640px;margin-bottom:56px">
+      <h1 class="font-serif" style="font-size:40px;font-weight:600;line-height:1.2;letter-spacing:-0.5px;margin:0 0 18px">
+        把想说的话，<br />轻轻贴上墙。
+      </h1>
+      <p style="font-size:16px;line-height:1.9;color:var(--color-ink-soft);margin:0">
+        匿名或署名，表白、寻物、吐槽、交友 —— 写下来，剩下的交给墙。
+        每一封都会经过审核后展示，温柔而体面。
+      </p>
+    </section>
+    <div id="announcements"></div>
+    <div class="filter-row" id="filters">
+      <button class="filter-chip active" data-tag="">全部</button>
+      <button class="filter-chip" data-tag="表白">表白</button>
+      <button class="filter-chip" data-tag="寻物">寻物</button>
+      <button class="filter-chip" data-tag="吐槽">吐槽</button>
+      <button class="filter-chip" data-tag="交友">交友</button>
+      <button class="filter-chip" data-tag="其他">其他</button>
+      <button class="filter-chip" id="filter-image">🖼 有图</button>
+      <input class="search-input" id="search" placeholder="搜索墙上…" />
+    </div>
+    <div id="pinned"></div>
+    <div class="masonry" id="feed"></div>
+    <div class="empty-tip" id="empty" style="display:none">墙上还很安静，来写下第一封吧。</div>
+    <div class="loading-tip" id="loading" style="display:none">加载中…</div>
+    <div class="loading-tip" id="done-tip" style="display:none">— 到底啦 —</div>
+    <div id="sentinel" style="height:1px"></div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("home");
+
+    const state = { cursor: null, done: false, loading: false, q: "", tag: "", imageOnly: false, seen: new Set() };
+
+    function matchesFilter(p) {
+      if (state.imageOnly && parseImages(p.images).length === 0) return false;
+      return true;
+    }
+
+    function postCard(p, idx) {
+      const images = parseImages(p.images);
+      const cols = images.length === 1 ? "cols-1" : images.length === 2 ? "cols-2" : "cols-3";
+      const short = (p.author || p.target) ? true : false;
+      return `<a class="post-card animate-rise" href="/post/${p.id}" style="animation-delay:${Math.min(idx * 20, 200)}ms">
+        ${p.pinned ? '<div class="pin-badge">📌 置顶</div>' : ""}
+        <div class="post-content">${esc(p.content)}</div>
+        ${images.length ? `<div class="post-images ${cols}">${images.slice(0, 3).map((u) => `<img src="${esc(u)}" loading="lazy" />`).join("")}</div>` : ""}
+        <div class="post-meta">
+          ${p.tag ? `<span class="tag-chip">${esc(p.tag)}</span>` : ""}
+          ${p.author ? `<span class="post-author">To ${esc(p.target || "")} · From ${esc(p.author)}</span>` : ""}
+          <span>${timeAgo(p.createdAt)}</span>
+          <button class="like-btn ${p.liked ? "liked" : ""}" data-id="${p.id}">
+            <span class="heart">${p.liked ? "❤️" : "🤍"}</span><span class="cnt">${p.likeCount}</span>
+          </button>
+        </div>
+      </a>`;
+    }
+
+    function bindLike(container) {
+      container.querySelectorAll(".like-btn").forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (btn.classList.contains("liked")) return;
+          const id = btn.dataset.id;
+          const res = await fetch(`/api/posts/${id}/like`, {
+            method: "POST",
+            headers: { "x-visitor-id": getVisitorId() },
+          }).catch(() => null);
+          if (res && res.ok) {
+            const data = await res.json();
+            btn.classList.add("liked", "pop");
+            btn.querySelector(".heart").textContent = "❤️";
+            btn.querySelector(".cnt").textContent = data.likeCount;
+            setTimeout(() => btn.classList.remove("pop"), 420);
+          } else if (res && res.status === 409) {
+            btn.classList.add("liked");
+            btn.querySelector(".heart").textContent = "❤️";
+          }
+        });
+      });
+    }
+
+    async function loadMore() {
+      if (state.loading || state.done) return;
+      state.loading = true;
+      document.getElementById("loading").style.display = "block";
+      const params = new URLSearchParams({ take: "20" });
+      if (state.cursor !== null) params.set("cursor", String(state.cursor));
+      if (state.q) params.set("q", state.q);
+      if (state.tag) params.set("tag", state.tag);
+      try {
+        const res = await fetch(`/api/posts?${params}`, {
+          headers: { "x-visitor-id": getVisitorId() },
+        });
+        const data = await res.json();
+        // 公告
+        if (data.announcements && data.announcements.length) {
+          document.getElementById("announcements").innerHTML = data.announcements
+            .map((a) => `<div class="announcement-bar"><span class="label">📣 公告</span>${esc(a.content)}</div>`)
+            .join("");
+        }
+        // 置顶
+        const pinnedEl = document.getElementById("pinned");
+        pinnedEl.innerHTML = (data.pinned || []).filter(matchesFilter).map((p) => postCard(p, 0)).join("");
+        bindLike(pinnedEl);
+        const items = (data.items || []).filter((p) => !state.seen.has(p.id));
+        items.forEach((p) => state.seen.add(p.id));
+        if (data.items && data.items.length === 0 && state.cursor === null) {
+          document.getElementById("empty").style.display = "block";
+        }
+        if (items.length) {
+          const feed = document.getElementById("feed");
+          feed.insertAdjacentHTML("beforeend", items.map((p, i) => postCard(p, i)).join(""));
+          bindLike(feed);
+        }
+        state.cursor = data.nextCursor;
+        if (data.nextCursor === null || items.length === 0 && state.cursor === null) {
+          if (data.items && data.items.length === 0) {
+            state.done = true;
+            document.getElementById("done-tip").style.display = "block";
+          }
+        }
+      } finally {
+        state.loading = false;
+        document.getElementById("loading").style.display = "none";
+      }
+    }
+
+    function reset() {
+      state.cursor = null; state.done = false; state.seen.clear();
+      document.getElementById("feed").innerHTML = "";
+      document.getElementById("empty").style.display = "none";
+      document.getElementById("done-tip").style.display = "none";
+      loadMore();
+    }
+
+    document.querySelectorAll(".filter-chip[data-tag]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll(".filter-chip[data-tag]").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        state.tag = chip.dataset.tag;
+        reset();
+      });
+    });
+    document.getElementById("filter-image").addEventListener("click", function () {
+      this.classList.toggle("active");
+      state.imageOnly = this.classList.contains("active");
+      reset();
+    });
+    let searchTimer = null;
+    document.getElementById("search").addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        state.q = this.value.trim();
+        reset();
+      }, 300);
+    });
+
+    const io = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) loadMore();
+    }, { rootMargin: "240px" });
+    io.observe(document.getElementById("sentinel"));
+    loadMore();
+  </script>
+</body>
+</html>

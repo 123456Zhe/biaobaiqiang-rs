@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>帖子详情 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div class="detail-wrap">
+      <p><a href="/" style="font-size:13px;color:var(--color-ink-muted)">← 回到墙上</a></p>
+      <div id="post"></div>
+      <div class="admin-section" style="margin-top:28px">
+        <h3>评论 <span id="comment-count" style="font-size:13px;color:var(--color-ink-muted)"></span></h3>
+        <div id="comments"></div>
+        <div id="reply-tip" style="display:none;font-size:13px;color:var(--color-vermilion-deep);margin:12px 0">
+          回复 <span id="reply-name"></span> <button class="btn-mini" id="cancel-reply">取消</button>
+        </div>
+        <div class="field" style="margin-top:16px">
+          <input type="text" id="c-name" maxlength="20" placeholder="怎么称呼你？（可选）" style="margin-bottom:10px" />
+          <textarea id="c-content" maxlength="520" placeholder="写下你的评论…（最多 500 字）" style="min-height:80px"></textarea>
+        </div>
+        <button class="btn-primary" id="c-submit">发送</button>
+        <span id="c-msg" style="font-size:13px;color:var(--color-ink-muted);margin-left:12px"></span>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("");
+    const postId = location.pathname.split("/").pop();
+    let replyTo = null;
+
+    async function load() {
+      const res = await fetch(`/api/posts/${postId}`, {
+        headers: { "x-visitor-id": getVisitorId() },
+      });
+      if (!res.ok) {
+        document.getElementById("post").innerHTML = '<div class="empty-tip">帖子不存在或未通过审核。</div>';
+        return;
+      }
+      const data = await res.json();
+      renderPost(data.post);
+      renderComments(data.comments);
+    }
+
+    function renderPost(p) {
+      const images = parseImages(p.images);
+      const cols = images.length === 1 ? "cols-1" : images.length === 2 ? "cols-2" : "cols-3";
+      document.getElementById("post").innerHTML = `
+        <div class="detail-post animate-rise">
+          <div class="post-content" style="font-size:17px">${esc(p.content)}</div>
+          ${images.length ? `<div class="post-images ${cols}" style="margin-top:16px">${images.map((u) => `<img src="${esc(u)}" style="height:auto;max-height:360px" />`).join("")}</div>` : ""}
+          <div class="post-meta">
+            ${p.tag ? `<span class="tag-chip">${esc(p.tag)}</span>` : ""}
+            ${p.author ? `<span class="post-author">${p.target ? "To " + esc(p.target) + " · " : ""}From ${esc(p.author)}</span>` : ""}
+            <span>${timeAgo(p.createdAt)}</span>
+            <button class="like-btn ${p.liked ? "liked" : ""}" id="like-btn">
+              <span class="heart">${p.liked ? "❤️" : "🤍"}</span><span class="cnt">${p.likeCount}</span>
+            </button>
+          </div>
+        </div>`;
+      document.title = "白墙 · " + [...p.content].slice(0, 12).join("");
+      document.getElementById("like-btn").addEventListener("click", async function () {
+        if (this.classList.contains("liked")) return;
+        const res = await fetch(`/api/posts/${postId}/like`, {
+          method: "POST",
+          headers: { "x-visitor-id": getVisitorId() },
+        });
+        if (res.ok) {
+          const d = await res.json();
+          this.classList.add("liked", "pop");
+          this.querySelector(".heart").textContent = "❤️";
+          this.querySelector(".cnt").textContent = d.likeCount;
+        } else if (res.status === 409) {
+          this.classList.add("liked");
+          this.querySelector(".heart").textContent = "❤️";
+        }
+      });
+    }
+
+    function renderComments(comments) {
+      document.getElementById("comment-count").textContent = comments.length ? `(${comments.length})` : "";
+      const wrap = document.getElementById("comments");
+      if (!comments.length) {
+        wrap.innerHTML = '<div class="empty-tip" style="padding:24px 0">还没有评论，来说点什么吧。</div>';
+        return;
+      }
+      wrap.innerHTML = comments.map((c) => `
+        <div class="comment-item">
+          <div class="comment-head">
+            <span class="comment-name">${esc(c.name || "匿名")}</span>
+            ${c.mine ? '<span style="color:var(--color-vermilion);font-size:11px">我的</span>' : ""}
+            <span>${timeAgo(c.createdAt)}</span>
+            <span class="comment-actions">
+              <button data-reply="${c.id}" data-name="${esc(c.name || "匿名")}">回复</button>
+              <button data-clike="${c.id}" class="c-like ${c.liked ? "liked" : ""}">🤍 ${c.likeCount}</button>
+              ${c.mine ? `<button data-del="${c.id}">删除</button>` : ""}
+            </span>
+          </div>
+          ${c.replyToName ? `<div class="comment-reply-tip">回复 @${esc(c.replyToName)}</div>` : ""}
+          <div class="post-content" style="font-size:14px">${esc(c.content)}</div>
+        </div>`).join("");
+      wrap.querySelectorAll("[data-reply]").forEach((b) =>
+        b.addEventListener("click", () => {
+          replyTo = Number(b.dataset.reply);
+          document.getElementById("reply-name").textContent = "@" + b.dataset.name;
+          document.getElementById("reply-tip").style.display = "block";
+        })
+      );
+      wrap.querySelectorAll("[data-clike]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          const res = await fetch(`/api/comments/${b.dataset.clike}/like`, {
+            method: "POST",
+            headers: { "x-visitor-id": getVisitorId() },
+          });
+          if (res.ok) {
+            const d = await res.json();
+            b.textContent = "❤️ " + d.likeCount;
+          } else if (res.status === 409) {
+            b.textContent = "❤️ " + b.textContent.split(" ")[1];
+          }
+        })
+      );
+      wrap.querySelectorAll("[data-del]").forEach((b) =>
+        b.addEventListener("click", async () => {
+          if (!confirm("确定删除这条评论吗？")) return;
+          const res = await fetch(`/api/comments/${b.dataset.del}`, {
+            method: "DELETE",
+            headers: { "x-visitor-id": getVisitorId() },
+          });
+          if (res.ok) load();
+        })
+      );
+    }
+
+    document.getElementById("cancel-reply").addEventListener("click", () => {
+      replyTo = null;
+      document.getElementById("reply-tip").style.display = "none";
+    });
+    document.getElementById("c-submit").addEventListener("click", async () => {
+      const content = document.getElementById("c-content").value.trim();
+      const name = document.getElementById("c-name").value.trim();
+      const msg = document.getElementById("c-msg");
+      if (!content) { msg.textContent = "评论不能为空"; return; }
+      const body = { content, visitorId: getVisitorId() };
+      if (name) body.name = name;
+      if (replyTo) body.replyToId = replyTo;
+      const res = await fetch(`/api/posts/${postId}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        msg.textContent = data.status === "approved" ? "已发送 ✓" : "已提交，审核通过后展示";
+        document.getElementById("c-content").value = "";
+        replyTo = null;
+        document.getElementById("reply-tip").style.display = "none";
+        setTimeout(load, 800);
+      } else {
+        msg.textContent = data.error + (data.reason ? `（${data.reason}）` : "");
+      }
+    });
+    load();
+  </script>
+</body>
+</html>

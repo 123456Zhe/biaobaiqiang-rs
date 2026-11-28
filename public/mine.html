@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>我的 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div class="detail-wrap">
+      <h1 class="font-serif" style="font-size:30px;margin:0 0 6px">我的</h1>
+      <p style="font-size:14px;color:var(--color-ink-muted);margin:0 0 28px">
+        按这台设备的访客身份查询。换设备/清缓存后无法找回，请知悉。
+      </p>
+      <div class="admin-section">
+        <h3>我的投稿</h3>
+        <div id="posts"></div>
+      </div>
+      <div class="admin-section">
+        <h3>我的评论</h3>
+        <div id="comments"></div>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("mine");
+    const STATUS_META = {
+      pending: ["审核中", "status-pending"],
+      approved: ["已上墙", "status-approved"],
+      rejected: ["未通过", "status-rejected"],
+    };
+
+    async function load() {
+      const vid = getVisitorId();
+      const res = await fetch(`/api/posts/mine?visitorId=${encodeURIComponent(vid)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const posts = document.getElementById("posts");
+      if (!data.items.length) {
+        posts.innerHTML = '<div class="empty-tip" style="padding:20px 0">还没有投稿，<a href="/submit" style="color:var(--color-vermilion)">去写一封 →</a></div>';
+      } else {
+        posts.innerHTML = data.items.map((p) => `
+          <div class="mine-card">
+            <div class="content">${esc(p.content)}</div>
+            <div class="meta">
+              <span class="status-chip ${STATUS_META[p.status]?.[1] || ""}">${STATUS_META[p.status]?.[0] || p.status}</span>
+              <span>${timeAgo(p.createdAt)}</span>
+              ${p.status === "approved" ? `<a href="/post/${p.id}" style="color:var(--color-vermilion)">查看 →</a>` : ""}
+            </div>
+          </div>`).join("");
+      }
+      const comments = document.getElementById("comments");
+      if (!data.comments.length) {
+        comments.innerHTML = '<div class="empty-tip" style="padding:20px 0">还没有评论。</div>';
+      } else {
+        comments.innerHTML = data.comments.map((c) => `
+          <div class="mine-card">
+            <div class="content">${esc(c.content)}</div>
+            <div class="meta">
+              <span class="status-chip ${STATUS_META[c.status]?.[1] || ""}">${STATUS_META[c.status]?.[0] || c.status}</span>
+              <span>${timeAgo(c.createdAt)}</span>
+              <a href="/post/${c.postId}" style="color:var(--color-vermilion)">原帖 →</a>
+            </div>
+          </div>`).join("");
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>管理登录 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div class="login-card">
+      <h1>管理登录</h1>
+      <p class="sub">白墙 · 校园表白墙</p>
+      <div id="error" class="form-error" style="display:none"></div>
+      <div class="field">
+        <input type="password" id="password" placeholder="管理员密码" style="width:100%;padding:12px 14px;border:1px solid var(--color-line);border-radius:10px;font-size:15px;outline:none" />
+      </div>
+      <button class="btn-primary" id="login-btn" style="width:100%">登 录</button>
+    </div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("");
+    async function tryLogin() {
+      const err = document.getElementById("error");
+      err.style.display = "none";
+      const password = document.getElementById("password").value;
+      if (!password) {
+        err.textContent = "请输入密码";
+        err.style.display = "block";
+        return;
+      }
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        location.href = "/admin";
+      } else {
+        err.textContent = data.error || "登录失败";
+        err.style.display = "block";
+      }
+    }
+    document.getElementById("login-btn").addEventListener("click", tryLogin);
+    document.getElementById("password").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") tryLogin();
+    });
+    fetch("/api/admin/auth").then((r) => r.json()).then((d) => {
+      if (d.admin) location.href = "/admin";
+    });
+  </script>
+</body>
+</html>

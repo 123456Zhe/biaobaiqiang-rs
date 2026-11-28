@@ -1,0 +1,29 @@
+services:
+  app:
+    build: .
+    container_name: biaobaiqiang-rs
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: "file:/app/data/dev.db"
+      # 不设公开默认值：未配置时传空串，应用启动校验会直接报错退出，
+      # 避免带着默认密钥上线。部署前务必在 .env 中设置强随机值。
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      WECHAT_TOKEN: "${WECHAT_TOKEN:-}"
+      PUBLIC_SITE_URL: "${PUBLIC_SITE_URL:-}"
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-}"
+      OPENAI_VISION_MODEL: "${OPENAI_VISION_MODEL:-}"
+    volumes:
+      - biaobaiqiang_data:/app/data
+      - biaobaiqiang_uploads:/app/public/uploads
+
+volumes:
+  biaobaiqiang_data:
+  biaobaiqiang_uploads:

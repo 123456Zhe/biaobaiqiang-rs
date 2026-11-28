@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>通知 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div class="detail-wrap">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
+        <h1 class="font-serif" style="font-size:30px;margin:0">通知</h1>
+        <button class="btn-mini" id="readall">全部已读</button>
+      </div>
+      <div class="admin-section" style="padding:0">
+        <div id="list"></div>
+      </div>
+      <div class="loading-tip" id="more-tip" style="display:none"><button class="btn-mini" id="more">加载更多</button></div>
+    </div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("");
+    let cursor = null;
+
+    async function authed() {
+      const r = await fetch("/api/admin/auth").then((r) => r.json()).catch(() => ({}));
+      return !!r.admin;
+    }
+
+    async function load(reset) {
+      const admin = await authed();
+      const params = new URLSearchParams();
+      if (!admin) params.set("visitorId", getVisitorId());
+      if (!reset && cursor) params.set("cursor", String(cursor));
+      const res = await fetch(`/api/notifications?${params}`);
+      if (res.status === 401) {
+        document.getElementById("list").innerHTML = '<div class="empty-tip">请先在本站投稿或评论后再来查看通知。</div>';
+        return;
+      }
+      const data = await res.json();
+      cursor = data.nextCursor;
+      const list = document.getElementById("list");
+      const html = (data.items || []).map((n) => {
+        const meta = TYPE_META[n.type] || { icon: "•", color: "var(--color-ink-muted)" };
+        return `<div class="notif-item ${n.read ? "" : "unread"}">
+          <span class="notif-icon" style="color:${meta.color}">${meta.icon}</span>
+          <div class="notif-body">
+            <div class="notif-title">${esc(n.title)}</div>
+            ${n.body ? `<div class="notif-text">${esc(n.body)}</div>` : ""}
+            ${n.postId && (n.type === "approved") ? `<a href="/post/${n.postId}" style="font-size:13px;color:var(--color-vermilion)">查看 →</a>` : ""}
+          </div>
+          <span class="notif-time">${timeAgo(n.createdAt)}</span>
+        </div>`;
+      }).join("");
+      if (reset) list.innerHTML = html || '<div class="empty-tip">还没有通知</div>';
+      else list.insertAdjacentHTML("beforeend", html || (list.innerHTML ? "" : '<div class="empty-tip">还没有通知</div>'));
+      document.getElementById("more-tip").style.display = cursor ? "block" : "none";
+      if (data.unread > 0) markRead();
+    }
+
+    async function markRead() {
+      await fetch("/api/notifications", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ all: true }),
+      });
+    }
+
+    document.getElementById("readall").addEventListener("click", async () => {
+      await markRead();
+      document.querySelectorAll(".notif-item.unread").forEach((el) => el.classList.remove("unread"));
+    });
+    document.getElementById("more").addEventListener("click", () => load(false));
+    load(true);
+  </script>
+</body>
+</html>

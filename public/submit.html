@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>写一封 · 白墙</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+  <main class="container">
+    <div class="form-card">
+      <h1>写一封</h1>
+      <p class="sub">投稿先经 AI 审核，通过即上墙；存疑会转人工复核，请耐心等待。</p>
+      <div id="error" class="form-error" style="display:none"></div>
+      <div id="ok" class="form-ok" style="display:none"></div>
+      <div class="field">
+        <label>想说的话 *</label>
+        <textarea id="content" maxlength="1200" placeholder="写下你想说的话…（最多 1000 字）"></textarea>
+        <div class="char-count" id="count">0 / 1000</div>
+      </div>
+      <div class="field">
+        <label>标签</label>
+        <select id="tag">
+          <option value="">不选择</option>
+          <option value="表白">表白</option>
+          <option value="寻物">寻物</option>
+          <option value="吐槽">吐槽</option>
+          <option value="交友">交友</option>
+          <option value="其他">其他</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>给谁（可选）</label>
+        <input type="text" id="target" maxlength="30" placeholder="TA 的名字或代号" />
+      </div>
+      <div class="field">
+        <label>署名（可选）</label>
+        <input type="text" id="author" maxlength="30" placeholder="留空则为匿名" />
+      </div>
+      <div class="field">
+        <label>图片（可选，最多 9 张，每张 ≤ 5MB，jpg/png/webp）</label>
+        <div class="img-picker" id="picker">
+          <button class="img-add" id="add-img" type="button">＋</button>
+        </div>
+        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple style="display:none" />
+      </div>
+      <button class="btn-primary" id="submit-btn" style="width:100%">贴上墙</button>
+    </div>
+  </main>
+  <footer class="site-footer" id="site-footer"></footer>
+  <script src="/app.js"></script>
+  <script>
+    renderChrome("submit");
+
+    const files = [];
+    const contentEl = document.getElementById("content");
+    const countEl = document.getElementById("count");
+    contentEl.addEventListener("input", () => {
+      const len = [...contentEl.value].length;
+      countEl.textContent = `${len} / 1000`;
+      countEl.classList.toggle("over", len > 1000);
+    });
+
+    document.getElementById("add-img").addEventListener("click", () => document.getElementById("file-input").click());
+    document.getElementById("file-input").addEventListener("change", function () {
+      for (const f of this.files) {
+        if (files.length >= 9) break;
+        if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) continue;
+        if (f.size > 5 * 1024 * 1024) continue;
+        files.push(f);
+      }
+      this.value = "";
+      renderPicker();
+    });
+    function renderPicker() {
+      const picker = document.getElementById("picker");
+      picker.querySelectorAll(".preview").forEach((el) => el.remove());
+      files.forEach((f, i) => {
+        const div = document.createElement("div");
+        div.className = "preview";
+        div.innerHTML = `<img src="${URL.createObjectURL(f)}" /><button class="rm" data-i="${i}">✕</button>`;
+        picker.insertBefore(div, document.getElementById("add-img"));
+      });
+      picker.querySelectorAll(".rm").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          files.splice(Number(btn.dataset.i), 1);
+          renderPicker();
+        });
+      });
+    }
+
+    document.getElementById("submit-btn").addEventListener("click", async () => {
+      const err = document.getElementById("error");
+      const ok = document.getElementById("ok");
+      err.style.display = "none";
+      ok.style.display = "none";
+      const content = contentEl.value.trim();
+      if (!content) {
+        err.textContent = "内容不能为空";
+        err.style.display = "block";
+        return;
+      }
+      if ([...content].length > 1000) {
+        err.textContent = "内容不能超过 1000 字";
+        err.style.display = "block";
+        return;
+      }
+      const btn = document.getElementById("submit-btn");
+      btn.disabled = true;
+      btn.textContent = "提交中…";
+      try {
+        const form = new FormData();
+        form.append("content", content);
+        form.append("visitorId", getVisitorId());
+        const tag = document.getElementById("tag").value;
+        if (tag) form.append("tag", tag);
+        const author = document.getElementById("author").value.trim();
+        if (author) form.append("author", author);
+        const target = document.getElementById("target").value.trim();
+        if (target) form.append("target", target);
+        files.forEach((f) => form.append("images", f, f.name));
+        const res = await fetch("/api/posts", { method: "POST", body: form });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          ok.innerHTML = data.status === "approved"
+            ? "✅ 已通过审核，贴上墙啦！<a href='/post/" + data.id + "'>去看看 →</a>"
+            : "🕊 已收到你的投稿，正在审核中。可在<a href='/mine'>「我的」</a>查看进度。";
+          ok.style.display = "block";
+          contentEl.value = "";
+          files.length = 0;
+          renderPicker();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          err.textContent = data.error + (data.reason ? `（${data.reason}）` : "");
+          err.style.display = "block";
+        }
+      } catch {
+        err.textContent = "网络异常，请稍后再试";
+        err.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "贴上墙";
+      }
+    });
+  </script>
+</body>
+</html>
