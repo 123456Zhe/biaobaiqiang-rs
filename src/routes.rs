@@ -381,7 +381,37 @@ pub async fn posts_create(State(state): State<crate::AppState>, headers: HeaderM
     };
     let status = if final_verdict == Verdict::Approved { "approved" } else { "pending" };
 
-    let image_urls: Vec<String> = saved.iter().map(|(u, _, _)| u.clone()).collect();
+    // 第二阶段（与原版一致）：图片审核通过后上传对象存储（B2）；未配置则用本地地址。
+    // B2 上传失败时回滚已传对象与本地文件，整帖不落库。
+    let mut image_urls: Vec<String> = Vec::new();
+    if crate::b2::configured(&state.cfg) {
+        for (_, path, mime) in &saved {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let bytes = std::fs::read(path).unwrap_or_default();
+            match crate::b2::upload(&state.cfg, &bytes, &name, mime).await {
+                Ok(public_url) => image_urls.push(public_url),
+                Err(e) => {
+                    for u in &image_urls {
+                        if let Some(k) = crate::b2::key_from_url(&state.cfg, u) {
+                            crate::b2::delete_by_key(&state.cfg, &k).await;
+                        }
+                    }
+                    for (_, p, _) in &saved {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    return err_json(StatusCode::INTERNAL_SERVER_ERROR, &e);
+                }
+            }
+        }
+        for (_, p, _) in &saved {
+            let _ = std::fs::remove_file(p);
+        }
+    } else {
+        image_urls = saved.iter().map(|(u, _, _)| u.clone()).collect();
+    }
     let images_json = serde_json::to_string(&image_urls).unwrap_or_else(|_| "[]".into());
     let ai_reason = if reasons.is_empty() {
         "正常".to_string()
@@ -453,6 +483,22 @@ fn save_image(
     let path = std::path::Path::new(&state.cfg.upload_dir).join(&name);
     std::fs::write(&path, bytes).map_err(|_| "图片上传失败".to_string())?;
     Ok((format!("/api/uploads/{}", name), path, mime.to_string()))
+}
+
+/// 删帖时同步清理图片：B2 地址删对象、本地地址删文件（与原版删帖行为一致）。
+async fn cleanup_post_images(state: &crate::AppState, images_json: &str) {
+    let urls: Vec<String> = serde_json::from_str(images_json).unwrap_or_default();
+    for u in urls {
+        if crate::b2::configured(&state.cfg) {
+            if let Some(key) = crate::b2::key_from_url(&state.cfg, &u) {
+                crate::b2::delete_by_key(&state.cfg, &key).await;
+                continue;
+            }
+        }
+        if let Some(name) = u.strip_prefix("/api/uploads/") {
+            let _ = std::fs::remove_file(std::path::Path::new(&state.cfg.upload_dir).join(name));
+        }
+    }
 }
 
 use axum::extract::FromRequest;
@@ -1435,13 +1481,13 @@ pub async fn admin_posts_batch(
     };
     match action.as_str() {
         "delete" => {
-            let olds: Vec<(i64, Option<String>, String)> = {
+            let olds: Vec<(i64, Option<String>, String, String)> = {
                 let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-                let sql = format!("SELECT id, visitorId, content FROM Post WHERE id IN ({placeholders})");
+                let sql = format!("SELECT id, visitorId, content, images FROM Post WHERE id IN ({placeholders})");
                 let mut stmt = conn.prepare(&sql).unwrap();
                 let bind: Vec<Box<dyn rusqlite::ToSql>> = ids.iter().map(|i| Box::new(*i) as Box<dyn rusqlite::ToSql>).collect();
-                let collected: Vec<(i64, Option<String>, String)> = stmt.query_map(rusqlite::params_from_iter(bind.iter().map(|p| p.as_ref())), |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                let collected: Vec<(i64, Option<String>, String, String)> = stmt.query_map(rusqlite::params_from_iter(bind.iter().map(|p| p.as_ref())), |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?.unwrap_or_default()))
                 })
                 .map(|rows| rows.filter_map(|r| r.ok()).collect())
                 .unwrap_or_default();
@@ -1464,7 +1510,8 @@ pub async fn admin_posts_batch(
                 let _ = conn.execute(&sql, rusqlite::params_from_iter(bind3.iter().map(|p| p.as_ref())));
                 collected
             };
-            for (pid, visitor, content) in olds {
+            for (pid, visitor, content, images_json) in olds {
+                cleanup_post_images(&state, &images_json).await;
                 if let Some(v) = visitor {
                     notifications::create_notification(
                         &state.pool,
@@ -1618,12 +1665,15 @@ pub async fn admin_post_action(
             ok_json(json!({ "ok": true }))
         }
         "delete" => {
-            let old: Option<(Option<String>, String)> = conn
-                .query_row("SELECT visitorId, content FROM Post WHERE id=?1", [num_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
+            let old: Option<(Option<String>, String, String)> = conn
+                .query_row("SELECT visitorId, content, images FROM Post WHERE id=?1", [num_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default()))
                 })
                 .ok();
             let _ = conn.execute("DELETE FROM Post WHERE id=?1", [num_id]);
+            if let Some((_, _, images_json)) = &old {
+                cleanup_post_images(&state, images_json).await;
+            }
             let _ = conn.execute(
                 "INSERT INTO AdminLog (action, postId, createdAt) VALUES ('delete', ?1, ?2)",
                 rusqlite::params![num_id, db::now_ms()],
@@ -1632,7 +1682,7 @@ pub async fn admin_post_action(
                 "UPDATE Notification SET read=1 WHERE audience='admin' AND postId=?1 AND type='pending'",
                 [num_id],
             );
-            if let Some((Some(v), content)) = old {
+            if let Some((Some(v), content, _)) = old {
                 notifications::create_notification(
                     &state.pool,
                     &state.push,

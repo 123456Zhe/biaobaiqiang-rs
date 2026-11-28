@@ -325,6 +325,11 @@ impl Clone for Config {
             upload_dir: self.upload_dir.clone(),
             port: self.port,
             production: self.production,
+            b2_key_id: self.b2_key_id.clone(),
+            b2_app_key: self.b2_app_key.clone(),
+            b2_bucket: self.b2_bucket.clone(),
+            b2_prefix: self.b2_prefix.clone(),
+            b2_public_base: self.b2_public_base.clone(),
         }
     }
 }

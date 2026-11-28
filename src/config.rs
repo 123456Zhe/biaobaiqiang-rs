@@ -32,6 +32,11 @@ pub struct Config {
     pub upload_dir: String,
     pub port: u16,
     pub production: bool,
+    pub b2_key_id: String,
+    pub b2_app_key: String,
+    pub b2_bucket: String,
+    pub b2_prefix: String,
+    pub b2_public_base: String,
 }
 
 fn read(name: &str) -> Option<String> {
@@ -95,6 +100,18 @@ impl Config {
             },
             port: parse_num("PORT", 3000) as u16,
             production,
+            b2_key_id: env::var("B2_KEY_ID").unwrap_or_default(),
+            b2_app_key: env::var("B2_APP_KEY").unwrap_or_default(),
+            b2_bucket: env::var("B2_BUCKET").unwrap_or_default(),
+            b2_prefix: {
+                // 与原版 b2.ts 一致：默认 "bbq/"，去掉开头的 /
+                let p = env::var("B2_PREFIX").unwrap_or_else(|_| "bbq/".into());
+                p.trim_start_matches('/').to_string()
+            },
+            b2_public_base: {
+                let b = env::var("B2_PUBLIC_BASE").unwrap_or_default();
+                b.trim_end_matches('/').to_string()
+            },
         }
     }
 
@@ -170,6 +187,11 @@ mod tests {
             upload_dir: "./public/uploads".into(),
             port: 3000,
             production: true,
+            b2_key_id: String::new(),
+            b2_app_key: String::new(),
+            b2_bucket: String::new(),
+            b2_prefix: "bbq/".into(),
+            b2_public_base: String::new(),
         }
     }
 

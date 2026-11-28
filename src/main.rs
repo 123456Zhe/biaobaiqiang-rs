@@ -1,6 +1,7 @@
 mod ai;
 mod aihttp;
 mod auth;
+mod b2;
 mod config;
 mod db;
 mod dfa;
