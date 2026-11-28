@@ -2171,7 +2171,9 @@ async fn post_page(Path(id): Path<String>) -> Response {
 /// 已有代理注入的头时不覆盖（与原版信任可信代理的语义一致）。
 /// 修复：原实现只认代理头，裸跑时所有访客共用 "unknown" 一个限流桶（3 次/10 分钟全局）。
 async fn fill_real_ip(mut req: axum::extract::Request, next: Next) -> Response {
-    if req.headers().get("x-real-ip").is_none() {
+    // 两个代理头都没有时才用对端 IP 补：若已在 Caddy 等反代之后，
+    // 对端是 127.0.0.1，真实 IP 在 x-forwarded-for 里，不能覆盖它。
+    if req.headers().get("x-real-ip").is_none() && req.headers().get("x-forwarded-for").is_none() {
         if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
             if let Ok(v) = addr.ip().to_string().parse::<HeaderValue>() {
                 req.headers_mut().insert("x-real-ip", v);
